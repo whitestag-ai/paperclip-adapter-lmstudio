@@ -57,7 +57,23 @@ export async function dispatchTool(params: DispatchParams): Promise<ToolResult> 
     return executeFsTool(name, args, cwd, allowedWriteRoots);
   }
   if (name.startsWith("shell_") || name.startsWith("git_")) {
-    return executeShellTool(name, args, cwd);
+    return executeShellTool(name, args, cwd, paperclipShellEnv(paperclipCtx));
   }
   return { content: `Unknown tool: ${name}`, isError: true };
+}
+
+/**
+ * Dieselben Variablen, die claude_local seinen Läufen mitgibt. Skripte wie
+ * send-walter-deliverable.sh brechen ohne PAPERCLIP_API_KEY ab. Leere Werte
+ * werden ausgelassen, damit ein Skript „nicht gesetzt“ erkennt.
+ */
+function paperclipShellEnv(ctx: PaperclipContext): Record<string, string> {
+  const vars: Record<string, string> = {
+    PAPERCLIP_API_KEY: ctx.authToken,
+    PAPERCLIP_API_URL: ctx.apiUrl,
+    PAPERCLIP_RUN_ID: ctx.runId,
+    PAPERCLIP_AGENT_ID: ctx.agentId,
+    PAPERCLIP_COMPANY_ID: ctx.companyId,
+  };
+  return Object.fromEntries(Object.entries(vars).filter(([, v]) => v));
 }

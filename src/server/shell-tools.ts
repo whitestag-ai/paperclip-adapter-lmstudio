@@ -12,12 +12,14 @@ async function runCommand(
   command: string,
   cwd: string,
   timeoutMs: number,
+  env?: Record<string, string>,
 ): Promise<ToolResult> {
   try {
     const { stdout, stderr } = await execAsync(command, {
       cwd,
       timeout: Math.min(timeoutMs, MAX_TIMEOUT_MS),
       maxBuffer: MAX_BUFFER,
+      env: env ? { ...process.env, ...env } : undefined,
     });
     const combined = [stdout, stderr].filter(Boolean).join("\n").trim();
     return { content: combined || "(no output)", isError: false };
@@ -35,12 +37,13 @@ export async function executeShellTool(
   name: string,
   args: Record<string, unknown>,
   cwd: string,
+  env?: Record<string, string>,
 ): Promise<ToolResult> {
   const timeout = typeof args.timeout === "number" ? args.timeout : DEFAULT_TIMEOUT_MS;
 
   switch (name) {
     case "shell_exec":
-      return runCommand(String(args.command), cwd, timeout);
+      return runCommand(String(args.command), cwd, timeout, env);
 
     case "git_status":
       return runCommand("git status", cwd, timeout);

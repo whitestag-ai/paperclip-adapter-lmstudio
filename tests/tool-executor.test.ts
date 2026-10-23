@@ -46,6 +46,52 @@ describe("dispatchTool", () => {
     }
   });
 
+  // Skripte wie send-walter-deliverable.sh lesen PAPERCLIP_API_KEY aus der
+  // Umgebung — claude_local setzt sie, shell_exec hier tat es nicht.
+  it("passes the run's Paperclip credentials to shell_exec", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "dispatch-env-test-"));
+    try {
+      const result = await dispatchTool({
+        name: "shell_exec",
+        args: {
+          command:
+            'echo "key=$PAPERCLIP_API_KEY url=$PAPERCLIP_API_URL run=$PAPERCLIP_RUN_ID agent=$PAPERCLIP_AGENT_ID company=$PAPERCLIP_COMPANY_ID"',
+        },
+        cwd,
+        paperclipCtx: {
+          apiUrl: "http://localhost:3100",
+          authToken: "tok-123",
+          runId: "run-1",
+          agentId: "agent-1",
+          companyId: "company-1",
+        },
+      });
+      expect(result.isError).toBe(false);
+      expect(result.content).toBe(
+        "key=tok-123 url=http://localhost:3100 run=run-1 agent=agent-1 company=company-1",
+      );
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("does not export empty Paperclip credentials to shell_exec", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "dispatch-env-test-"));
+    try {
+      const result = await dispatchTool({
+        name: "shell_exec",
+        args: { command: 'echo "set=${PAPERCLIP_API_KEY+yes}"' },
+        cwd,
+        paperclipCtx: {
+          apiUrl: "", authToken: "", runId: "", agentId: "", companyId: "",
+        },
+      });
+      expect(result.content).toBe("set=");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("returns error for unknown tool", async () => {
     const result = await dispatchTool({
       name: "unknown_tool",
