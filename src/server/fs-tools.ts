@@ -1,4 +1,4 @@
-import { readFile, writeFile, readdir, mkdir } from "node:fs/promises";
+import { readFile, writeFile, readdir, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { safePath } from "./path-safety.js";
 
@@ -131,6 +131,15 @@ async function grepHandler(args: Record<string, unknown>, cwd: string, allowedWr
   const globRegex = globToRegex(globFilter);
 
   const results: string[] = [];
+  // Eine einzelne Datei als path: readdir wuerde mit ENOTDIR scheitern, und der
+  // Agent wich dann auf shell_exec + grep aus — eine verschenkte Runde.
+  if ((await stat(basePath)).isFile()) {
+    const lines = (await readFile(basePath, "utf-8")).split("\n");
+    lines.forEach((line, i) => {
+      if (regex.test(line)) results.push(`${String(args.path)}:${i + 1}: ${line}`);
+    });
+    return { content: results.join("\n") || "(no matches)", isError: false };
+  }
   for await (const entry of walkFiles(basePath, basePath)) {
     const normalised = entry.split(path.sep).join("/");
     if (!globRegex.test(normalised)) continue;

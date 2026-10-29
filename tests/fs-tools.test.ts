@@ -61,6 +61,14 @@ describe("executeFsTool", () => {
     expect(result.content).toContain("TODO");
   });
 
+  it("fs_grep accepts a single file as path", async () => {
+    writeFileSync(path.join(cwd, "kurs.md"), "## Lektion 1\ntext\n## Lektion 2\n");
+
+    const result = await executeFsTool("fs_grep", { pattern: "## Lektion", path: "kurs.md" }, cwd);
+    expect(result.isError).toBe(false);
+    expect(result.content).toBe("kurs.md:1: ## Lektion 1\nkurs.md:3: ## Lektion 2");
+  });
+
   it("blocks path traversal on fs_read_file", async () => {
     const result = await executeFsTool("fs_read_file", {
       path: "../../../etc/passwd",
