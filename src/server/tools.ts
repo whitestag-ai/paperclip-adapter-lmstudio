@@ -235,6 +235,24 @@ export const PAPERCLIP_TOOLS: ToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "fs_edit_file",
+      description:
+        "Replace an exact snippet in an existing file. Prefer this over fs_write_file for corrections: only the changed part is sent. old_string must match exactly once (or set replace_all).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path from cwd" },
+          old_string: { type: "string", description: "Exact text to replace, copied from the file" },
+          new_string: { type: "string", description: "Replacement text" },
+          replace_all: { type: "boolean", description: "Replace every occurrence (default false)" },
+        },
+        required: ["path", "old_string", "new_string"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "fs_list_directory",
       description: "List entries in a directory.",
       parameters: {

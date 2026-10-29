@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { executeFsTool } from "../src/server/fs-tools.js";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -75,5 +75,60 @@ describe("executeFsTool", () => {
       content: "x",
     }, cwd);
     expect(result.isError).toBe(true);
+  });
+
+  describe("fs_edit_file", () => {
+    it("replaces a unique snippet and leaves the rest untouched", async () => {
+      writeFileSync(path.join(cwd, "kurs.md"), "Titel\nlangbeschreibung: kurz\nRest\n");
+      const result = await executeFsTool("fs_edit_file", {
+        path: "kurs.md",
+        old_string: "langbeschreibung: kurz",
+        new_string: "langbeschreibung: lang genug",
+      }, cwd);
+      expect(result.isError).toBe(false);
+      expect(readFileSync(path.join(cwd, "kurs.md"), "utf-8"))
+        .toBe("Titel\nlangbeschreibung: lang genug\nRest\n");
+    });
+
+    it("refuses when the snippet is missing, without touching the file", async () => {
+      writeFileSync(path.join(cwd, "a.md"), "eins\n");
+      const result = await executeFsTool("fs_edit_file", {
+        path: "a.md", old_string: "zwei", new_string: "drei",
+      }, cwd);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("not found");
+      expect(readFileSync(path.join(cwd, "a.md"), "utf-8")).toBe("eins\n");
+    });
+
+    it("refuses an ambiguous snippet unless replace_all is set", async () => {
+      writeFileSync(path.join(cwd, "a.md"), "x\nx\n");
+      const ambiguous = await executeFsTool("fs_edit_file", {
+        path: "a.md", old_string: "x", new_string: "y",
+      }, cwd);
+      expect(ambiguous.isError).toBe(true);
+      expect(ambiguous.content).toContain("2 times");
+      expect(readFileSync(path.join(cwd, "a.md"), "utf-8")).toBe("x\nx\n");
+
+      const all = await executeFsTool("fs_edit_file", {
+        path: "a.md", old_string: "x", new_string: "y", replace_all: true,
+      }, cwd);
+      expect(all.isError).toBe(false);
+      expect(readFileSync(path.join(cwd, "a.md"), "utf-8")).toBe("y\ny\n");
+    });
+
+    it("takes new_string literally, even with $ patterns", async () => {
+      writeFileSync(path.join(cwd, "a.md"), "Preis: X\n");
+      await executeFsTool("fs_edit_file", {
+        path: "a.md", old_string: "X", new_string: "$& und $1",
+      }, cwd);
+      expect(readFileSync(path.join(cwd, "a.md"), "utf-8")).toBe("Preis: $& und $1\n");
+    });
+
+    it("blocks path traversal", async () => {
+      const result = await executeFsTool("fs_edit_file", {
+        path: "../evil.txt", old_string: "a", new_string: "b",
+      }, cwd);
+      expect(result.isError).toBe(true);
+    });
   });
 });

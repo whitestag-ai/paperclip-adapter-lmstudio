@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { PAPERCLIP_TOOLS } from "../src/server/tools.js";
 
 describe("PAPERCLIP_TOOLS", () => {
-  it("defines 20 tools across 3 categories", () => {
-    expect(PAPERCLIP_TOOLS.length).toBe(20);
+  it("defines 21 tools across 3 categories", () => {
+    expect(PAPERCLIP_TOOLS.length).toBe(21);
   });
 
   it("has all tools with OpenAI function calling shape", () => {
@@ -29,10 +29,11 @@ describe("PAPERCLIP_TOOLS", () => {
     expect(names).toContain("paperclip_put_document");
   });
 
-  it("includes all 5 filesystem tools", () => {
+  it("includes all 6 filesystem tools", () => {
     const names = PAPERCLIP_TOOLS.map((t) => t.function.name);
     expect(names).toContain("fs_read_file");
     expect(names).toContain("fs_write_file");
+    expect(names).toContain("fs_edit_file");
     expect(names).toContain("fs_list_directory");
     expect(names).toContain("fs_glob");
     expect(names).toContain("fs_grep");

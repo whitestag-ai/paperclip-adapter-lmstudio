@@ -67,6 +67,38 @@ async function writeFileHandler(args: Record<string, unknown>, cwd: string, allo
   return { content: `File written: ${args.path} (${size} bytes)`, isError: false };
 }
 
+/**
+ * Gezielte Ersetzung statt Neuschreiben. Ohne dieses Werkzeug musste ein Agent
+ * fuer jede kleine Korrektur die ganze Datei als Werkzeug-Argument ausgeben —
+ * bei einem 41-KB-Kurs rund 12k Ausgabe-Tokens und knapp zwei Minuten je
+ * Durchgang, die zudem den Kontext fuellten.
+ */
+async function editFileHandler(args: Record<string, unknown>, cwd: string, allowedWriteRoots: string[]): Promise<ToolResult> {
+  const targetPath = safePath(cwd, String(args.path), allowedWriteRoots);
+  const oldString = String(args.old_string ?? "");
+  const newString = String(args.new_string ?? "");
+  if (!oldString) {
+    return { content: "old_string must not be empty. Use fs_write_file to create a file.", isError: true };
+  }
+  const content = await readFile(targetPath, "utf-8");
+  const count = content.split(oldString).length - 1;
+  if (count === 0) {
+    return {
+      content: `old_string not found in ${args.path}. Read the current text with fs_read_file and copy it exactly, including whitespace.`,
+      isError: true,
+    };
+  }
+  if (count > 1 && args.replace_all !== true) {
+    return {
+      content: `old_string occurs ${count} times in ${args.path}. Add surrounding text to make it unique, or set replace_all: true.`,
+      isError: true,
+    };
+  }
+  // split/join statt replace(): new_string bleibt woertlich, auch mit "$&" oder "$1".
+  await writeFile(targetPath, content.split(oldString).join(newString), "utf-8");
+  return { content: `File edited: ${args.path} (${count} replacement${count === 1 ? "" : "s"})`, isError: false };
+}
+
 async function listDirectoryHandler(args: Record<string, unknown>, cwd: string, allowedWriteRoots: string[]): Promise<ToolResult> {
   const targetPath = safePath(cwd, String(args.path ?? "."), allowedWriteRoots);
   const entries = await readdir(targetPath, { withFileTypes: true });
@@ -129,6 +161,7 @@ export async function executeFsTool(
     switch (name) {
       case "fs_read_file": return await readFileHandler(args, cwd, allowedWriteRoots);
       case "fs_write_file": return await writeFileHandler(args, cwd, allowedWriteRoots);
+      case "fs_edit_file": return await editFileHandler(args, cwd, allowedWriteRoots);
       case "fs_list_directory": return await listDirectoryHandler(args, cwd, allowedWriteRoots);
       case "fs_glob": return await globHandler(args, cwd, allowedWriteRoots);
       case "fs_grep": return await grepHandler(args, cwd, allowedWriteRoots);
