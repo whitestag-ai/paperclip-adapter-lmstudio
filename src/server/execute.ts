@@ -463,7 +463,14 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     if (onFallback) return false;
     if (!fallbackUrl) return false;
     if (!(err instanceof LlmClientError)) return false;
-    if (err.kind !== "network" && err.kind !== "model" && err.kind !== "timeout") return false;
+    if (
+      err.kind !== "network" &&
+      err.kind !== "model" &&
+      err.kind !== "timeout" &&
+      err.kind !== "server"
+    ) {
+      return false;
+    }
 
     // Probe fallback briefly to be sure it's up before switching.
     // Fails fast (probeTimeoutMs) rather than risking a full timeoutMs wait

@@ -68,7 +68,7 @@ export interface CompletionResponse {
   usage?: { inputTokens: number; outputTokens: number };
 }
 
-export type LlmErrorKind = "network" | "model" | "timeout" | "unknown";
+export type LlmErrorKind = "network" | "model" | "timeout" | "server" | "unknown";
 
 export class LlmClientError extends Error {
   constructor(
@@ -118,6 +118,15 @@ function classifyHttpError(status: number, body: string): LlmClientError {
       "model",
       `LM Studio model error ${status}: ${body || "model not found"}`,
     );
+  }
+  // Ein 5xx ist immer ein Fehler auf Serverseite und löst ebenfalls den Wechsel
+  // aus. Anlass: ein halb abgerissenes LM-Link-Gerät. LM Studio führt dessen
+  // Modelle weiter in /v1/models, beantwortet Aufrufe aber mit einer nackten
+  // HTML-Seite "Internal Server Error" — "Model … not found" steht nur im
+  // Server-Log. Am 31.10./01.11.2026 scheiterten so 53 Läufe, ohne dass ein
+  // einziger auf das laufende Fallback auswich.
+  if (status >= 500) {
+    return new LlmClientError("server", `LM Studio API error ${status}: ${body}`);
   }
   return new LlmClientError("unknown", `LM Studio API error ${status}: ${body}`);
 }

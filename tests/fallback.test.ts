@@ -285,15 +285,45 @@ describe("execute — fallback behavior", () => {
     expect(body.model).toBe("big");
   });
 
-  it("does not switch to fallback for non-failover errors (e.g. malformed response)", async () => {
+  it("switches to fallback mid-call on HTTP 500 from primary", async () => {
     const fetchMock = vi.fn()
+      // Primary probe ok — /v1/models antwortet auch bei halb abgerissenem LM Link
       .mockResolvedValueOnce(okModelsResponse())
-      // LLM returns 500 — this is "unknown" kind, should not trigger fallback
+      // LLM turn 1 on primary: nackte HTML-Fehlerseite
       .mockResolvedValueOnce({
         ok: false,
         status: 500,
         statusText: "Internal Server Error",
-        text: async () => "server error",
+        text: async () => "<!DOCTYPE html><html><body><pre>Internal Server Error</pre></body></html>",
+      })
+      // Fallback probe
+      .mockResolvedValueOnce(okModelsResponse())
+      // LLM turn 1 retry on fallback: final text
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { role: "assistant", content: "Recovered" } }],
+        }),
+      })
+      .mockResolvedValueOnce({ ok: true, body: streamBody() });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ctx = makeCtx();
+    const result = await execute(ctx as any);
+
+    expect(result.exitCode).toBe(0);
+    expect(findEvent(ctx.logs, "system", "Fallback aktiv")).not.toBeNull();
+  });
+
+  it("does not switch to fallback for non-failover errors (e.g. malformed request)", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okModelsResponse())
+      // LLM returns 400 without model hint — "unknown" kind, should not trigger fallback
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        statusText: "Bad Request",
+        text: async () => "messages must not be empty",
       });
     vi.stubGlobal("fetch", fetchMock);
 

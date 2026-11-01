@@ -84,12 +84,53 @@ describe("LlmClientError classification", () => {
     ).rejects.toMatchObject({ kind: "model" });
   });
 
-  it("classifies HTTP 500 as 'unknown'", async () => {
+  // LM Link mit halb abgerissenem Gerät (31.10.2026): LM Studio schreibt
+  // "Model … not found" nur in sein eigenes Log, über HTTP kommt eine nackte
+  // HTML-Seite "Internal Server Error". Am Text ist das nicht zu erkennen.
+  it("classifies HTTP 500 with generic HTML body as 'server' (triggers failover)", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: false,
       status: 500,
       statusText: "Internal Server Error",
+      text: async () => "<!DOCTYPE html>\n<html lang=\"en\"><body><pre>Internal Server Error</pre></body></html>",
+    }));
+
+    await expect(
+      callChatCompletion({
+        url: "http://localhost:1234",
+        model: "foo",
+        messages: [],
+        tools: [],
+        timeoutMs: 1000,
+      }),
+    ).rejects.toMatchObject({ kind: "server" });
+  });
+
+  it("classifies HTTP 503 as 'server'", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      statusText: "Service Unavailable",
       text: async () => "oops",
+    }));
+
+    await expect(
+      callChatCompletion({
+        url: "http://localhost:1234",
+        model: "foo",
+        messages: [],
+        tools: [],
+        timeoutMs: 1000,
+      }),
+    ).rejects.toMatchObject({ kind: "server" });
+  });
+
+  it("classifies plain HTTP 400 without model body as 'unknown'", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: "Bad Request",
+      text: async () => "messages must not be empty",
     }));
 
     await expect(
