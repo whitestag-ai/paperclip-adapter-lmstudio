@@ -54,6 +54,8 @@ export interface CompletionRequest {
   messages: ChatMessage[];
   tools: unknown[];
   timeoutMs: number;
+  /** Weggelassen heisst `"auto"`: das Modell darf auch ohne Werkzeug antworten. */
+  toolChoice?: "auto" | "required";
   /**
    * Denkaufwand des Modells, als `reasoning_effort` durchgereicht. `"none"`
    * schaltet das Denken ab — bei Reasoning-Modellen der Unterschied zwischen
@@ -163,7 +165,7 @@ export async function callChatCompletion(req: CompletionRequest): Promise<Comple
         model: req.model,
         messages: req.messages,
         tools: req.tools,
-        tool_choice: "auto",
+        tool_choice: req.toolChoice ?? "auto",
         stream: false,
         ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
       }),

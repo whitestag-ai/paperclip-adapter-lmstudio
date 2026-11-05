@@ -622,12 +622,11 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
   // cleanly so a no-work heartbeat doesn't burn 25 iterations / 100k tokens.
   let emptyInboxObserved = false;
 
-  // Das Modell beantwortet einen Weckruf fuer ein Issue oft sofort mit dem Satz
-  // fuer den leeren Eingang, ohne den Eingang je gelesen zu haben. Der Lauf gilt
-  // dann als erfolgreich und das Issue bleibt liegen. Darum einmal zurueckschicken.
-  const wakeIssue = wakeIssueLabel(ctx.context);
+  // Mit tool_choice "auto" beantwortet das Modell einen Weckruf fuer ein Issue oft
+  // mit frei erfundenem Text, ohne den Eingang gelesen zu haben. Der Lauf gilt dann
+  // als erfolgreich und das Issue bleibt liegen. Darum den ersten Schritt erzwingen.
+  const wakeHasIssue = wakeIssueLabel(ctx.context) !== "";
   let toolCalledThisRun = false;
-  let wakeCorrectionSent = false;
 
   try {
   for (let iteration = 0; iteration < maxIterations; iteration++) {
@@ -675,6 +674,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     let response;
     try {
       response = await callChatCompletion({
+        toolChoice: wakeHasIssue && !toolCalledThisRun ? "required" : "auto",
         url: currentEndpoint.url,
         model: currentEndpoint.model,
         messages,
@@ -691,6 +691,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
         const retryTimeoutMs = Math.min(retryBudget, callTimeoutMs());
         try {
           response = await callChatCompletion({
+            toolChoice: wakeHasIssue && !toolCalledThisRun ? "required" : "auto",
             url: currentEndpoint.url,
             model: currentEndpoint.model,
             messages,
@@ -740,22 +741,6 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     messages.push(msg as ChatMessage);
 
     if (!msg.tool_calls || msg.tool_calls.length === 0) {
-      if (wakeIssue && !toolCalledThisRun && !wakeCorrectionSent) {
-        wakeCorrectionSent = true;
-        await logEvent(ctx.onLog, {
-          kind: "system",
-          text: `Final answer without any tool call on a wake for ${wakeIssue}; asking the model to check its inbox.`,
-        });
-        messages.push({
-          role: "user",
-          content:
-            `You answered without calling any tool, but this heartbeat was triggered for issue ${wakeIssue}. ` +
-            "The empty-inbox exit only applies after `paperclip_get_inbox` has returned nothing actionable. " +
-            "Call `paperclip_get_inbox` now and continue with the mandatory procedure.",
-        });
-        continue;
-      }
-
       // Final text answer — stream it by asking LLM to repeat it
       try {
         finalSummary = await streamChatCompletion({

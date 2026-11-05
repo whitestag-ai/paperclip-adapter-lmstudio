@@ -1,9 +1,9 @@
 /**
- * Das lokale Modell beantwortet einen Weckruf fuer ein konkretes Issue oft
- * sofort mit dem Satz fuer den leeren Eingang, ohne ein einziges Werkzeug
- * aufgerufen zu haben. Der Lauf gilt dann als erfolgreich, das Issue bleibt
- * liegen und Paperclip blockiert es als "missing disposition" (Kurs-Autor,
- * WHI-11258 und WHI-11328).
+ * Mit `tool_choice: "auto"` antwortete qwen3.6 auf einen Weckruf fuer ein
+ * konkretes Issue in 6 von 8 Messungen mit frei erfundenem Text, ohne ein
+ * Werkzeug aufzurufen. Der Lauf galt als erfolgreich, das Issue blieb liegen und
+ * Paperclip blockierte es als "missing disposition" (Kurs-Autor, WHI-11258 und
+ * WHI-11328). Mit "required" waren es 8 von 8 Werkzeugaufrufe.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { execute } from "../src/server/execute.js";
@@ -14,16 +14,22 @@ const okModelsResponse = () => ({
   json: async () => ({ data: [{ id: "m" }] }),
 });
 
-const answer = (content: string) => ({
+const reply = (message: Record<string, unknown>) => ({
   ok: true,
   status: 200,
   json: async () => ({
-    choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
+    choices: [{ message: { role: "assistant", ...message }, finish_reason: "stop" }],
     usage: { prompt_tokens: 3, completion_tokens: 2 },
   }),
 });
 
-const EXIT = "No work assigned, exiting heartbeat.";
+const text = (content: string) => ({ content });
+const toolCall = {
+  content: null,
+  tool_calls: [
+    { id: "call-1", type: "function", function: { name: "kein_echtes_werkzeug", arguments: "{}" } },
+  ],
+};
 
 function makeCtx(context: Record<string, unknown>) {
   return {
@@ -57,57 +63,45 @@ const wake = {
   },
 };
 
-/** Antwortet der Reihe nach; das Wiederholen der Endantwort bekommt den echten Text. */
-function mockLlm(replies: string[]) {
-  const seen: Array<Array<{ role: string; content: unknown }>> = [];
+/** Liefert die `tool_choice`-Werte aller Modellaufrufe mit Werkzeugen. */
+function mockLlm(replies: Array<Record<string, unknown>>) {
+  const choices: unknown[] = [];
   let index = 0;
-  const fetchMock = vi.fn(async (url: string, init?: { body: string }) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body: string }) => {
     if (!String(url).includes("/chat/completions")) return okModelsResponse();
     const body = JSON.parse(init!.body);
-    const last = body.messages[body.messages.length - 1];
-    if (typeof last.content === "string" && last.content.startsWith("Repeat your previous")) {
-      throw new Error("kein Streaming im Test");
-    }
-    seen.push(body.messages);
-    return answer(replies[Math.min(index++, replies.length - 1)]);
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return seen;
+    if (body.stream) throw new Error("kein Streaming im Test");
+    choices.push(body.tool_choice);
+    return reply(replies[Math.min(index++, replies.length - 1)]);
+  }));
+  return choices;
 }
 
-const korrekturen = (messages: Array<{ role: string; content: unknown }>) =>
-  messages.filter((m) => m.role === "user" && String(m.content).includes("without calling any tool"));
-
-describe("execute — Weckruf fuer ein Issue ohne Werkzeugaufruf", () => {
+describe("execute — tool_choice beim Weckruf fuer ein Issue", () => {
   beforeEach(() => { vi.restoreAllMocks(); });
 
-  it("schickt das Modell einmal zurueck an die Arbeit und nennt das Issue", async () => {
-    const seen = mockLlm([EXIT, "Task WHI-1 marked as done."]);
+  it("verlangt einen Werkzeugaufruf, solange im Lauf noch keiner stattfand", async () => {
+    const choices = mockLlm([text("erfundener Text")]);
+
+    await execute(makeCtx(wake) as never);
+
+    expect(choices[0]).toBe("required");
+  });
+
+  it("gibt die Wahl nach dem ersten Werkzeugaufruf frei, damit der Lauf enden kann", async () => {
+    const choices = mockLlm([toolCall, text("Task WHI-1 marked as done.")]);
 
     const result = await execute(makeCtx(wake) as never);
 
-    expect(seen).toHaveLength(2);
-    const korrektur = korrekturen(seen[1]);
-    expect(korrektur).toHaveLength(1);
-    expect(String(korrektur[0].content)).toContain("WHI-1");
+    expect(choices).toEqual(["required", "auto"]);
     expect(result.summary).toBe("Task WHI-1 marked as done.");
   });
 
-  it("korrigiert nur einmal, damit kein Lauf endlos Modellaufrufe verbraucht", async () => {
-    const seen = mockLlm([EXIT, EXIT, EXIT]);
+  it("laesst Weckrufe ohne Issue bei auto", async () => {
+    const choices = mockLlm([text("No work assigned, exiting heartbeat.")]);
 
-    const result = await execute(makeCtx(wake) as never);
+    await execute(makeCtx({}) as never);
 
-    expect(seen).toHaveLength(2);
-    expect(result.exitCode).toBe(0);
-  });
-
-  it("laesst Weckrufe ohne Issue unveraendert enden", async () => {
-    const seen = mockLlm([EXIT, "darf nicht gefragt werden"]);
-
-    const result = await execute(makeCtx({}) as never);
-
-    expect(seen).toHaveLength(1);
-    expect(result.summary).toBe(EXIT);
+    expect(choices).toEqual(["auto"]);
   });
 });
