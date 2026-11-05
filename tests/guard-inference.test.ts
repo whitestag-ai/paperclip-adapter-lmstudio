@@ -44,6 +44,15 @@ describe("inferTerminalStatusFromFinalMessage", () => {
     expect(result).toBeNull();
   });
 
+  it("returns null when the phrase only describes a future step", () => {
+    expect(inferTerminalStatusFromFinalMessage(
+      "Ich habe noch keine finale Antwort gegeben, da ich mich noch in der Prüfphase für WHI-11368 befinde. Sobald die Prüfung abgeschlossen ist, melde ich mich.",
+    )).toBeNull();
+    expect(inferTerminalStatusFromFinalMessage(
+      "WHI-11368 ist noch nicht abgeschlossen.",
+    )).toBeNull();
+  });
+
   it("returns null on empty message", () => {
     expect(inferTerminalStatusFromFinalMessage("")).toBeNull();
   });

@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import {
   callChatCompletion,
-  streamChatCompletion,
   ChatMessage,
   LlmClientError,
   probeEndpoint,
@@ -252,6 +251,16 @@ function canonicalIssueIdFromResult(content: string, args: Record<string, unknow
     // fall through to args
   }
   return typeof args.issueId === "string" ? args.issueId : "";
+}
+
+const MAX_UNFINISHED_NUDGES = 3;
+
+/** Entfernt Denkbloecke, auch einen nicht geschlossenen am Ende. */
+function stripThinking(text: string): string {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/g, "")
+    .replace(/<think>[\s\S]*$/, "")
+    .trim();
 }
 
 interface PostRunGuardParams {
@@ -627,6 +636,10 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
   // als erfolgreich und das Issue bleibt liegen. Darum den ersten Schritt erzwingen.
   const wakeHasIssue = wakeIssueLabel(ctx.context) !== "";
   let toolCalledThisRun = false;
+  // Text ohne Werkzeug bei offenem Issue ist oft nur eine Ankuendigung ("Now I will
+  // read the file"). Dann nicht beenden, sondern den naechsten Schritt verlangen.
+  let forceToolNext = false;
+  let unfinishedNudges = 0;
 
   try {
   for (let iteration = 0; iteration < maxIterations; iteration++) {
@@ -674,7 +687,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     let response;
     try {
       response = await callChatCompletion({
-        toolChoice: wakeHasIssue && !toolCalledThisRun ? "required" : "auto",
+        toolChoice: (wakeHasIssue && !toolCalledThisRun) || forceToolNext ? "required" : "auto",
         url: currentEndpoint.url,
         model: currentEndpoint.model,
         messages,
@@ -691,7 +704,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
         const retryTimeoutMs = Math.min(retryBudget, callTimeoutMs());
         try {
           response = await callChatCompletion({
-            toolChoice: wakeHasIssue && !toolCalledThisRun ? "required" : "auto",
+            toolChoice: (wakeHasIssue && !toolCalledThisRun) || forceToolNext ? "required" : "auto",
             url: currentEndpoint.url,
             model: currentEndpoint.model,
             messages,
@@ -741,27 +754,29 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     messages.push(msg as ChatMessage);
 
     if (!msg.tool_calls || msg.tool_calls.length === 0) {
-      // Final text answer — stream it by asking LLM to repeat it
-      try {
-        finalSummary = await streamChatCompletion({
-          url: currentEndpoint.url,
-          model: currentEndpoint.model,
-          messages: [
-            ...messages.slice(0, -1),
-            { role: "user", content: "Repeat your previous final answer to me verbatim." },
-          ],
-          timeoutMs: callTimeoutMs(),
-          onToken: async (token) => {
-            await ctx.onLog("stdout", token);
-          },
-          ...(reasoningEffort ? { reasoningEffort } : {}),
+      // Meldet der Text eindeutig den Abschluss, schliesst der Waechter das Issue.
+      const openIssues = Array.from(checkedOutIssues).filter((id) => !updatedIssues.has(id));
+      const reportsDone =
+        inferTerminalStatusFromFinalMessage(stripThinking(msg.content ?? "")) === "done";
+      if (openIssues.length > 0 && !reportsDone && unfinishedNudges < MAX_UNFINISHED_NUDGES) {
+        unfinishedNudges++;
+        forceToolNext = true;
+        await logEvent(ctx.onLog, {
+          kind: "system",
+          text: `Text without tool call while issue ${openIssues.join(", ")} is still open: asking for the next step (${unfinishedNudges}/${MAX_UNFINISHED_NUDGES}).`,
         });
-      } catch {
-        // Fallback: use the non-streamed content
-        finalSummary = msg.content ?? "";
-        if (finalSummary) {
-          await ctx.onLog("stdout", finalSummary);
-        }
+        messages.push({
+          role: "user",
+          content: "You have not finished: the checked-out issue is still open. Do not describe what you will do, do it. Call the next tool now. When the work is complete, call paperclip_update_issue with a terminal status.",
+        });
+        continue;
+      }
+
+      // Die Antwort direkt nehmen. Die fruehere Bitte "Repeat your previous final
+      // answer" lieferte oft Unsinn, wenn gar keine Endantwort vorlag.
+      finalSummary = stripThinking(msg.content ?? "");
+      if (finalSummary) {
+        await ctx.onLog("stdout", finalSummary);
       }
 
       // Post-run guard: ensure every checked-out issue got a terminal status update
@@ -786,6 +801,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
 
     // Execute tool calls
     toolCalledThisRun = true;
+    forceToolNext = false;
     for (const toolCall of msg.tool_calls) {
       let args: Record<string, unknown> = {};
       try {

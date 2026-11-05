@@ -80,11 +80,6 @@ describe("execute (agent loop)", () => {
   beforeEach(() => { vi.restoreAllMocks(); });
 
   it("returns immediately when LLM returns text without tool_calls", async () => {
-    const streamBody = 'data: {"choices":[{"delta":{"content":"Done"}}]}\n\ndata: [DONE]\n\n';
-    const mockBody = new ReadableStream({
-      start(c) { c.enqueue(new TextEncoder().encode(streamBody)); c.close(); },
-    });
-
     const fetchMock = vi.fn()
       // Primary probe (GET /v1/models) — added for fallback feature
       .mockResolvedValueOnce({
@@ -98,23 +93,17 @@ describe("execute (agent loop)", () => {
           choices: [{ message: { role: "assistant", content: "All done" } }],
           usage: { prompt_tokens: 5, completion_tokens: 2 },
         }),
-      })
-      .mockResolvedValueOnce({ ok: true, body: mockBody });
+      });
     vi.stubGlobal("fetch", fetchMock);
 
     const ctx = makeCtx();
     const result = await execute(ctx as any);
 
     expect(result.exitCode).toBe(0);
-    expect(result.summary).toContain("Done");
+    expect(result.summary).toBe("All done");
   });
 
   it("executes tool_call and loops back", async () => {
-    const streamBody = 'data: {"choices":[{"delta":{"content":"Finished"}}]}\n\ndata: [DONE]\n\n';
-    const mockBody = new ReadableStream({
-      start(c) { c.enqueue(new TextEncoder().encode(streamBody)); c.close(); },
-    });
-
     const fetchMock = vi.fn()
       // Primary probe (GET /v1/models) — added for fallback feature
       .mockResolvedValueOnce({
@@ -147,8 +136,7 @@ describe("execute (agent loop)", () => {
         json: async () => ({
           choices: [{ message: { role: "assistant", content: "Got identity" } }],
         }),
-      })
-      .mockResolvedValueOnce({ ok: true, body: mockBody });
+      });
     vi.stubGlobal("fetch", fetchMock);
 
     const ctx = makeCtx();
@@ -223,8 +211,7 @@ describe("execute (agent loop)", () => {
         .mockResolvedValueOnce({
           ok: true,
           json: async () => ({ choices: [{ message: { role: "assistant", content: "All done" } }] }),
-        })
-        .mockResolvedValueOnce({ ok: true, body: mockBody });
+        });
       vi.stubGlobal("fetch", fetchMock);
 
       const ctx = makeCtx({
@@ -262,11 +249,6 @@ describe("execute (post-run guard)", () => {
   beforeEach(() => { vi.restoreAllMocks(); });
 
   it("auto-closes checked-out issue as blocked when LLM forgets status update", async () => {
-    const streamBody = 'data: {"choices":[{"delta":{"content":"Done"}}]}\n\ndata: [DONE]\n\n';
-    const mockStream = new ReadableStream({
-      start(c) { c.enqueue(new TextEncoder().encode(streamBody)); c.close(); },
-    });
-
     const fetchMock = vi.fn()
       // Primary probe (GET /v1/models) — added for fallback feature
       .mockResolvedValueOnce({
@@ -319,14 +301,32 @@ describe("execute (post-run guard)", () => {
           choices: [{ message: { role: "assistant", content: "All done!" } }],
         }),
       })
-      // Streaming final answer
-      .mockResolvedValueOnce({ ok: true, body: mockStream })
+      // Drei Rueckfragen, das Modell antwortet weiter ohne Werkzeug
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { role: "assistant", content: "All done!" } }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { role: "assistant", content: "All done!" } }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { role: "assistant", content: "All done!" } }],
+        }),
+      })
       // POST-RUN GUARD: auto-call paperclip_update_issue
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
 
     vi.stubGlobal("fetch", fetchMock);
 
     const ctx = makeCtx();
+    ctx.config.maxIterations = 10;
     const result = await execute(ctx as any);
 
     expect(result.exitCode).toBe(0);
@@ -345,11 +345,6 @@ describe("execute (post-run guard)", () => {
     // paperclip_update_issue. When the final text unambiguously says
     // "Task WHI-X abgeschlossen" the guard should infer status=done
     // instead of the safer-but-spammier blocked.
-    const streamBody = 'data: {"choices":[{"delta":{"content":"Task WHI-1 abgeschlossen"}}]}\n\ndata: [DONE]\n\n';
-    const mockStream = new ReadableStream({
-      start(c) { c.enqueue(new TextEncoder().encode(streamBody)); c.close(); },
-    });
-
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -399,8 +394,6 @@ describe("execute (post-run guard)", () => {
           choices: [{ message: { role: "assistant", content: "Task WHI-1 abgeschlossen" } }],
         }),
       })
-      // Streaming final answer
-      .mockResolvedValueOnce({ ok: true, body: mockStream })
       // POST-RUN GUARD: auto-call paperclip_update_issue with status=done
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
 
@@ -426,11 +419,6 @@ describe("execute (post-run guard)", () => {
     // from done back to blocked — which fires misleading watch notifications.
     const uuid = "c1135f8d-b64d-414b-9e9a-b1583f1b661a";
     const identifier = "WHI-416";
-
-    const streamBody = 'data: {"choices":[{"delta":{"content":"Done"}}]}\n\ndata: [DONE]\n\n';
-    const mockStream = new ReadableStream({
-      start(c) { c.enqueue(new TextEncoder().encode(streamBody)); c.close(); },
-    });
 
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
@@ -482,8 +470,7 @@ describe("execute (post-run guard)", () => {
         json: async () => ({
           choices: [{ message: { role: "assistant", content: "Task marked as done" } }],
         }),
-      })
-      .mockResolvedValueOnce({ ok: true, body: mockStream });
+      });
 
     vi.stubGlobal("fetch", fetchMock);
 
@@ -491,15 +478,10 @@ describe("execute (post-run guard)", () => {
 
     expect(result.exitCode).toBe(0);
     // 7 fetch calls: 1 probe + 3 LLM turns + 2 tool calls + 1 stream — and crucially NO 8th call from the guard.
-    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it("does NOT trigger guard when LLM properly calls paperclip_update_issue", async () => {
-    const streamBody = 'data: {"choices":[{"delta":{"content":"Done"}}]}\n\ndata: [DONE]\n\n';
-    const mockStream = new ReadableStream({
-      start(c) { c.enqueue(new TextEncoder().encode(streamBody)); c.close(); },
-    });
-
     const fetchMock = vi.fn()
       // Primary probe (GET /v1/models) — added for fallback feature
       .mockResolvedValueOnce({
@@ -549,8 +531,7 @@ describe("execute (post-run guard)", () => {
         json: async () => ({
           choices: [{ message: { role: "assistant", content: "Task done" } }],
         }),
-      })
-      .mockResolvedValueOnce({ ok: true, body: mockStream });
+      });
 
     vi.stubGlobal("fetch", fetchMock);
 
@@ -560,6 +541,6 @@ describe("execute (post-run guard)", () => {
     expect(result.exitCode).toBe(0);
 
     // Total fetch calls should be 7 (1 probe + 3 LLM turns + 2 tool calls + 1 stream), NOT 8 (no guard)
-    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 });

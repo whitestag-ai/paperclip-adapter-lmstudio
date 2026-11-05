@@ -22,8 +22,12 @@ const COMPLETION_PHRASES: readonly RegExp[] = [
   /\bmarked as done\b/i,
 ];
 
+/** "Sobald die Pruefung abgeschlossen ist" meldet nichts als erledigt. */
+const NOT_FINISHED = /\b(sobald|noch\s+(keine?|nicht)|not\s+yet)\b/i;
+
 export function inferTerminalStatusFromFinalMessage(message: string): "done" | null {
   if (!message) return null;
+  if (NOT_FINISHED.test(message)) return null;
   if (!ISSUE_IDENTIFIER.test(message)) return null;
   const hasPhrase = COMPLETION_PHRASES.some((rx) => rx.test(message));
   if (!hasPhrase) return null;
