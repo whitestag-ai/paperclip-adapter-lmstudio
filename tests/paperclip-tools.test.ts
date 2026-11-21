@@ -59,6 +59,85 @@ describe("executePaperclipTool", () => {
     expect(body.comment).toBe("Task completed");
   });
 
+  describe("paperclip_update_issue to in_review hands the issue to a human reviewer", () => {
+    function issueResponse(issue: Record<string, unknown>) {
+      return { ok: true, json: async () => issue };
+    }
+    function patchBody(fetchMock: ReturnType<typeof vi.fn>) {
+      const patchCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PATCH");
+      expect(patchCall).toBeDefined();
+      return JSON.parse(patchCall![1].body);
+    }
+
+    it("uses an explicit assigneeUserId without looking up the issue", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+      vi.stubGlobal("fetch", fetchMock);
+
+      await executePaperclipTool("paperclip_update_issue", {
+        issueId: "iss-1", status: "in_review", assigneeUserId: "user-x",
+      }, CTX);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(patchBody(fetchMock)).toMatchObject({
+        status: "in_review", assigneeUserId: "user-x", assigneeAgentId: null,
+      });
+    });
+
+    it("returns the issue to its human creator when no reviewer is given", async () => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(issueResponse({ id: "iss-1", createdByUserId: "user-creator", assigneeUserId: null }))
+        .mockResolvedValue({ ok: true, json: async () => ({}) });
+      vi.stubGlobal("fetch", fetchMock);
+
+      await executePaperclipTool("paperclip_update_issue", { issueId: "iss-1", status: "in_review" },
+        { ...CTX, reviewUserId: "user-config" });
+
+      expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:3100/api/issues/iss-1");
+      expect(patchBody(fetchMock)).toMatchObject({
+        status: "in_review", assigneeUserId: "user-creator", assigneeAgentId: null,
+      });
+    });
+
+    it("falls back to the configured reviewUserId for issues without a human creator", async () => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(issueResponse({ id: "iss-1", createdByUserId: null, assigneeUserId: null }))
+        .mockResolvedValue({ ok: true, json: async () => ({}) });
+      vi.stubGlobal("fetch", fetchMock);
+
+      await executePaperclipTool("paperclip_update_issue", { issueId: "iss-1", status: "in_review" },
+        { ...CTX, reviewUserId: "user-config" });
+
+      expect(patchBody(fetchMock)).toMatchObject({
+        status: "in_review", assigneeUserId: "user-config", assigneeAgentId: null,
+      });
+    });
+
+    it("leaves the assignee alone when no reviewer can be determined", async () => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(issueResponse({ id: "iss-1", createdByUserId: null, assigneeUserId: null }))
+        .mockResolvedValue({ ok: true, json: async () => ({}) });
+      vi.stubGlobal("fetch", fetchMock);
+
+      await executePaperclipTool("paperclip_update_issue", { issueId: "iss-1", status: "in_review" }, CTX);
+
+      const body = patchBody(fetchMock);
+      expect(body.status).toBe("in_review");
+      expect(body).not.toHaveProperty("assigneeUserId");
+      expect(body).not.toHaveProperty("assigneeAgentId");
+    });
+
+    it("does not look up the issue for other statuses", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+      vi.stubGlobal("fetch", fetchMock);
+
+      await executePaperclipTool("paperclip_update_issue", { issueId: "iss-1", status: "done" },
+        { ...CTX, reviewUserId: "user-config" });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(patchBody(fetchMock)).not.toHaveProperty("assigneeUserId");
+    });
+  });
+
   it("returns error on non-ok response", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: false,

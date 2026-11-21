@@ -4,6 +4,36 @@ export interface PaperclipContext {
   runId: string;
   agentId: string;
   companyId: string;
+  /** Board user who reviews `in_review` hand-offs when the issue has no human creator. */
+  reviewUserId?: string;
+}
+
+/**
+ * Paperclip only accepts an agent's move to `in_review` with a real review path.
+ * Local models cannot know user ids, so the adapter supplies the human reviewer:
+ * the explicit `assigneeUserId`, else the issue's human creator, else the configured
+ * `reviewUserId`. Without any of them the request goes out unchanged and the
+ * server's 422 explains the missing review path.
+ */
+async function resolveReviewUserId(
+  issueId: string,
+  args: Record<string, unknown>,
+  ctx: PaperclipContext,
+): Promise<string | null> {
+  const explicit = typeof args.assigneeUserId === "string" ? args.assigneeUserId.trim() : "";
+  if (explicit) return explicit;
+
+  const lookup = await callApi("GET", `/api/issues/${issueId}`, ctx);
+  if (!lookup.isError) {
+    try {
+      const issue = JSON.parse(lookup.content) as { createdByUserId?: unknown; assigneeUserId?: unknown };
+      if (typeof issue.assigneeUserId === "string" && issue.assigneeUserId) return null;
+      if (typeof issue.createdByUserId === "string" && issue.createdByUserId) return issue.createdByUserId;
+    } catch {
+      // fall through to the configured reviewer
+    }
+  }
+  return ctx.reviewUserId?.trim() || null;
 }
 
 export interface ToolResult {
@@ -78,6 +108,13 @@ export async function executePaperclipTool(
       if (args.description) body.description = args.description;
       if (Array.isArray(args.blockedByIssueIds)) {
         body.blockedByIssueIds = args.blockedByIssueIds.map(String);
+      }
+      if (args.status === "in_review") {
+        const reviewUserId = await resolveReviewUserId(issueId, args, ctx);
+        if (reviewUserId) {
+          body.assigneeUserId = reviewUserId;
+          body.assigneeAgentId = null;
+        }
       }
       return callApi("PATCH", `/api/issues/${issueId}`, ctx, body);
     }

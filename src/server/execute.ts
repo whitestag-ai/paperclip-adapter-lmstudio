@@ -405,6 +405,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     runId: ctx.runId,
     agentId: ctx.agent.id,
     companyId: ctx.agent.companyId,
+    reviewUserId: asString(config.reviewUserId, "") || undefined,
   };
 
   // Breaker-Zustand aus vorherigen Heartbeats. Der Adapter läuft je Run als

@@ -72,6 +72,12 @@ export const PAPERCLIP_TOOLS: ToolDefinition[] = [
             items: { type: "string" },
             description: "UUIDs of issues that block this one. Empty array clears blockers.",
           },
+          assigneeUserId: {
+            type: "string",
+            description:
+              "Only with status in_review: id of the human who should review. Usually omit it — " +
+              "the issue is then handed to its human creator or the configured reviewer automatically.",
+          },
         },
         required: ["issueId"],
       },
