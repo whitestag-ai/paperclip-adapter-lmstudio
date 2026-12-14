@@ -642,6 +642,32 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
   let forceToolNext = false;
   let unfinishedNudges = 0;
 
+  // Hat jedes ausgecheckte Issue einen terminalen Status, ist die Arbeit fertig,
+  // auch wenn fuer die Schlusszeile kein Schritt mehr blieb. Ohne diese Pruefung
+  // galt ein im letzten Schritt geschlossenes Issue als max_iterations bzw.
+  // Deadline-Fehler, und Paperclip legte Recovery-Issues fuer erledigte Arbeit an.
+  function allWorkFinished(): boolean {
+    if (updatedIssues.size === 0) return false;
+    for (const id of checkedOutIssues) {
+      if (!updatedIssues.has(id)) return false;
+    }
+    return true;
+  }
+
+  async function finishedAtLimit(limit: string) {
+    const summary = `Arbeit abgeschlossen (alle Issues terminal), ${limit} danach erreicht.`;
+    await logEvent(ctx.onLog, { kind: "system", text: summary });
+    return {
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      model: currentEndpoint.model,
+      provider: "lmstudio",
+      summary,
+      usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens },
+    };
+  }
+
   try {
   for (let iteration = 0; iteration < maxIterations; iteration++) {
     // Early empty-heartbeat exit: if we already observed an empty inbox and
@@ -664,6 +690,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     }
 
     if (Date.now() > runDeadlineMs) {
+      if (allWorkFinished()) return await finishedAtLimit(`Wallclock-Budget ${maxRunSeconds}s`);
       await runPostRunGuard({
         checkedOutIssues,
         updatedIssues,
@@ -896,6 +923,8 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
       usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens },
     };
   }
+
+  if (allWorkFinished()) return await finishedAtLimit(`Max iterations (${maxIterations})`);
 
   return {
     exitCode: 1,
