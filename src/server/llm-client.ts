@@ -67,7 +67,11 @@ export interface CompletionRequest {
 
 export interface CompletionResponse {
   message: AssistantMessage;
-  usage?: { inputTokens: number; outputTokens: number };
+  /**
+   * `reasoningTokens` aus `usage.completion_tokens_details` — fehlt, wenn
+   * LM Studio das Feld nicht liefert (nicht 0: "unbekannt" ist nicht "aus").
+   */
+  usage?: { inputTokens: number; outputTokens: number; reasoningTokens?: number };
 }
 
 export type LlmErrorKind = "network" | "model" | "timeout" | "server" | "unknown";
@@ -183,7 +187,11 @@ export async function callChatCompletion(req: CompletionRequest): Promise<Comple
 
   const data = await response.json() as {
     choices: Array<{ message: AssistantMessage }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number };
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      completion_tokens_details?: { reasoning_tokens?: number };
+    };
   };
 
   const message = data.choices[0]?.message;
@@ -195,6 +203,9 @@ export async function callChatCompletion(req: CompletionRequest): Promise<Comple
       ? {
           inputTokens: data.usage.prompt_tokens ?? 0,
           outputTokens: data.usage.completion_tokens ?? 0,
+          ...(typeof data.usage.completion_tokens_details?.reasoning_tokens === "number"
+            ? { reasoningTokens: data.usage.completion_tokens_details.reasoning_tokens }
+            : {}),
         }
       : undefined,
   };

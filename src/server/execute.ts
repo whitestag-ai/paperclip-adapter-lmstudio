@@ -776,6 +776,19 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
       // mit der Realitaet nur bei Prosa uebereinstimmt.
       tokenFactor = calibrateFactor(
         tokenFactor, lastSentEstimate, response.usage.inputTokens);
+      // Nur Zahlen, kein Inhalt: Seit LM Studio `logSensitiveData` aus hat
+      // (15.12.2026), steht die Denkquote nirgends sonst. Der LLM-Nutzungs-
+      // report (tools/llm-usage/steckbrief.py) zaehlt diese Zeilen im Run-Log.
+      // `model` ist das tatsaechlich bediente Modell, nach Failover also der Fallback.
+      await logEvent(ctx.onLog, {
+        kind: "usage",
+        model: currentEndpoint.model,
+        inputTokens: response.usage.inputTokens,
+        outputTokens: response.usage.outputTokens,
+        ...(response.usage.reasoningTokens !== undefined
+          ? { reasoningTokens: response.usage.reasoningTokens }
+          : {}),
+      });
     }
 
     const msg = response.message;

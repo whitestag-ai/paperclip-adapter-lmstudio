@@ -21,6 +21,8 @@ export function createStdoutParser() {
       try {
         const event = JSON.parse(trimmed);
         if (event && typeof event === "object" && typeof event.kind === "string") {
+          // Token-Zaehlung je LLM-Aufruf: fuer den Nutzungsreport, nicht fuers Transcript.
+          if (event.kind === "usage") return [];
           return [{ ...event, ts }];
         }
       } catch {
