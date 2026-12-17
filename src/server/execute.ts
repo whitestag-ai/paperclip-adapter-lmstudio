@@ -331,6 +331,24 @@ async function runPostRunGuard(params: PostRunGuardParams): Promise<void> {
   }
 }
 
+/**
+ * Arbeitsverzeichnis des Laufs. Paperclip liefert es unter
+ * `context.paperclipWorkspace.cwd` (Projekt-Workspace oder Agenten-Home), nicht
+ * unter `context.cwd`. Bis 17.12.2026 las der Adapter nur `context.cwd` und
+ * fiel auf `process.cwd()` zurück — das Verzeichnis des Paperclip-Servers. Dort
+ * landeten relative Schreibzugriffe und Shell-Skripte der Agenten (Cookies,
+ * Debug-Skripte, Tagespläne unter `server/Volumes/...`).
+ */
+export function resolveRunCwd(context: Record<string, unknown>, config: Record<string, unknown>): string {
+  const ws = (context.paperclipWorkspace && typeof context.paperclipWorkspace === "object"
+    ? context.paperclipWorkspace : {}) as Record<string, unknown>;
+  return asString(context.cwd, "")
+    || asString(config.cwd, "")
+    || asString(ws.cwd, "")
+    || asString(ws.agentHome, "")
+    || process.cwd();
+}
+
 export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
   const config = ctx.config;
   const primaryUrl = asString(config.url, "http://localhost:1234");
@@ -398,7 +416,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
   }
 
   const paperclipApiUrl = asString(ctx.context.paperclipApiUrl, "http://localhost:3100");
-  const cwd = asString(ctx.context.cwd, asString(ctx.config.cwd, process.cwd()));
+  const cwd = resolveRunCwd(ctx.context, ctx.config);
 
   const paperclipCtx: PaperclipContext = {
     apiUrl: paperclipApiUrl,
