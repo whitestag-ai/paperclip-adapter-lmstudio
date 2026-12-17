@@ -344,9 +344,10 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
   const probeTimeoutMs = asNumber(config.probeTimeoutMs, 8000);
   const probeRetryBackoffMs = asNumber(config.probeRetryBackoffMs, 500);
   // Wie lange ein Modell nach einem echten Fehlschlag ausgesetzt bleibt, bevor
-  // es erneut versucht wird. Deckt typische Lastphasen ab (z. B. ein Rendering
-  // auf derselben GPU), ohne den Primärpfad für einen ganzen Tag aufzugeben.
-  const breakerCooldownMs = asNumber(config.breakerCooldownMs, 60 * 60 * 1000);
+  // es erneut versucht wird. Seit 17.12.2026 10 statt 60 min (Walter): Der
+  // Breaker gilt flottenweit, ein einzelner Timeout schickte alle Agenten eine
+  // Stunde lang auf den langsamen Fallback (3–8 min pro Schritt).
+  const breakerCooldownMs = asNumber(config.breakerCooldownMs, 10 * 60 * 1000);
   const breakerStatePath = asString(config.breakerStatePath, defaultBreakerStatePath());
   const timeoutMs = asNumber(config.timeoutMs, 120000);
   // Optional: schaltet das Denken von Reasoning-Modellen ab ("none") oder
