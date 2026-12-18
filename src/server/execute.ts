@@ -349,6 +349,33 @@ export function resolveRunCwd(context: Record<string, unknown>, config: Record<s
     || process.cwd();
 }
 
+/**
+ * Basis-URL der Paperclip-API (ohne `/api` — die Tool-Pfade bringen es mit).
+ *
+ * Unser Fork reicht sie als `context.paperclipApiUrl` durch; Upstream-Paperclip
+ * tut das nicht mehr. Der Adapter läuft im Server-Prozess, deshalb folgt der
+ * Rückfall den Variablen, die beide Server-Varianten beim Start setzen:
+ * PAPERCLIP_RUNTIME_API_URL → PAPERCLIP_API_URL → Host/Port des Servers.
+ * RUNTIME zuerst: Der Fork setzt PAPERCLIP_API_URL ggf. auf einen
+ * Cloudflare-Hostnamen, der lokal nicht erreichbar ist; RUNTIME ist Loopback.
+ * Früher fiel er fest auf localhost:3100 zurück — eine Sandbox auf einem
+ * anderen Port sprach damit den Live-Server an (2026-12-18).
+ */
+export function resolvePaperclipApiUrl(
+  context: Record<string, unknown>,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const pick = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  let url = pick(context.paperclipApiUrl) || pick(env.PAPERCLIP_RUNTIME_API_URL) || pick(env.PAPERCLIP_API_URL);
+  if (!url) {
+    const rawHost = pick(env.PAPERCLIP_LISTEN_HOST) || pick(env.HOST) || "localhost";
+    const host = ["0.0.0.0", "::", "[::]"].includes(rawHost) ? "localhost" : rawHost;
+    const port = pick(env.PAPERCLIP_LISTEN_PORT) || pick(env.PORT) || "3100";
+    url = `http://${host}:${port}`;
+  }
+  return url.replace(/\/+$/, "").replace(/\/api$/, "");
+}
+
 export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
   const config = ctx.config;
   const primaryUrl = asString(config.url, "http://localhost:1234");
@@ -415,7 +442,7 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     };
   }
 
-  const paperclipApiUrl = asString(ctx.context.paperclipApiUrl, "http://localhost:3100");
+  const paperclipApiUrl = resolvePaperclipApiUrl(ctx.context);
   const cwd = resolveRunCwd(ctx.context, ctx.config);
 
   const paperclipCtx: PaperclipContext = {
