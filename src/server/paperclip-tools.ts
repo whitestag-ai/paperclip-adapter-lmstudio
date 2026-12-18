@@ -109,6 +109,18 @@ export async function executePaperclipTool(
       if (Array.isArray(args.blockedByIssueIds)) {
         body.blockedByIssueIds = args.blockedByIssueIds.map(String);
       }
+      // Upstream (ab v2026.1214) lehnt `blocked` ohne Blocker-Issue und ohne
+      // unblockDescriptor mit 422 ab; ein Agent darf nur sich selbst als owner
+      // nennen. Fehlt unblockAction, traegt der Kommentar die Bedingung. Der
+      // Fork ignoriert das Feld.
+      const hasBlockerIssues = Array.isArray(args.blockedByIssueIds) && args.blockedByIssueIds.length > 0;
+      if (args.status === "blocked" && !hasBlockerIssues) {
+        const action =
+          String(args.unblockAction ?? "").trim() ||
+          String(args.comment ?? "").trim() ||
+          "Blocker klären und Arbeit fortsetzen (Grund siehe Kommentarverlauf).";
+        body.unblockDescriptor = { owner: { agentId: ctx.agentId }, action: action.slice(0, 2000) };
+      }
       if (args.status === "in_review") {
         const reviewUserId = await resolveReviewUserId(issueId, args, ctx);
         if (reviewUserId) {

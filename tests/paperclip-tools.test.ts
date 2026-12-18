@@ -59,6 +59,50 @@ describe("executePaperclipTool", () => {
     expect(body.comment).toBe("Task completed");
   });
 
+  describe("paperclip_update_issue to blocked without blocker issues sends an unblockDescriptor", () => {
+    // Upstream (ab v2026.1214) weist `blocked` ohne blockedByIssueIds und ohne
+    // unblockDescriptor mit 422 ab; Agenten dürfen nur sich selbst als owner setzen.
+    // Der Fork ignoriert das Feld (nicht-strenges Schema).
+    async function patchFor(args: Record<string, unknown>) {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+      vi.stubGlobal("fetch", fetchMock);
+      await executePaperclipTool("paperclip_update_issue", { issueId: "iss-1", ...args }, CTX);
+      return JSON.parse(fetchMock.mock.calls[0][1].body);
+    }
+
+    it("uses unblockAction with the agent itself as owner", async () => {
+      const body = await patchFor({ status: "blocked", unblockAction: "LM Studio wieder erreichbar", comment: "x" });
+      expect(body.unblockDescriptor).toEqual({ owner: { agentId: "agent-1" }, action: "LM Studio wieder erreichbar" });
+    });
+
+    it("falls back to the comment when unblockAction is missing", async () => {
+      const body = await patchFor({ status: "blocked", comment: "Tagger hat nicht gefeuert" });
+      expect(body.unblockDescriptor).toEqual({ owner: { agentId: "agent-1" }, action: "Tagger hat nicht gefeuert" });
+    });
+
+    it("has a generic action when neither is given", async () => {
+      const body = await patchFor({ status: "blocked" });
+      expect(body.unblockDescriptor.owner).toEqual({ agentId: "agent-1" });
+      expect(body.unblockDescriptor.action.length).toBeGreaterThan(0);
+    });
+
+    it("caps the action at 2000 characters", async () => {
+      const body = await patchFor({ status: "blocked", comment: "y".repeat(5000) });
+      expect(body.unblockDescriptor.action.length).toBe(2000);
+    });
+
+    it("leaves it out when blocker issues are given", async () => {
+      const body = await patchFor({ status: "blocked", blockedByIssueIds: ["iss-2"], unblockAction: "egal" });
+      expect(body.unblockDescriptor).toBeUndefined();
+      expect(body.blockedByIssueIds).toEqual(["iss-2"]);
+    });
+
+    it("leaves it out for other statuses", async () => {
+      const body = await patchFor({ status: "done", unblockAction: "egal" });
+      expect(body.unblockDescriptor).toBeUndefined();
+    });
+  });
+
   describe("paperclip_update_issue to in_review hands the issue to a human reviewer", () => {
     function issueResponse(issue: Record<string, unknown>) {
       return { ok: true, json: async () => issue };

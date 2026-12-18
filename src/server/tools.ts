@@ -72,6 +72,12 @@ export const PAPERCLIP_TOOLS: ToolDefinition[] = [
             items: { type: "string" },
             description: "UUIDs of issues that block this one. Empty array clears blockers.",
           },
+          unblockAction: {
+            type: "string",
+            description:
+              "Only with status blocked and no blockedByIssueIds: what exactly must happen before work can " +
+              "continue (e.g. 'LM Studio on 127.0.0.1:1234 reachable again'). If omitted, the comment is used.",
+          },
           assigneeUserId: {
             type: "string",
             description:
