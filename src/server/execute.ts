@@ -62,6 +62,7 @@ interface ExecutionResult {
   provider?: string | null;
   summary?: string | null;
   usage?: { inputTokens: number; outputTokens: number };
+  resultJson?: Record<string, unknown> | null;
 }
 
 function asString(val: unknown, fallback: string): string {
@@ -991,6 +992,11 @@ export async function execute(ctx: ExecutionContext): Promise<ExecutionResult> {
     timedOut: false,
     errorMessage: `Max iterations (${maxIterations}) reached without final answer`,
     errorCode: "max_iterations",
+    // Upstream erkennt die Schrittgrenze nur an diesem stopReason; ohne ihn
+    // wertet es den Lauf als gescheiterte Provider-Sitzung und haelt alle
+    // spaeteren Weckrufe des Issues fest (execution_recovery). Der errorCode
+    // bleibt, weil Auswertungen (Nachtbilanz, Lern-Trigger) danach zaehlen.
+    resultJson: { stopReason: "max_turns_exhausted" },
     model: currentEndpoint.model,
     provider: "lmstudio",
     usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens },

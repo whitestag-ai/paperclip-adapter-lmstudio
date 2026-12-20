@@ -99,6 +99,20 @@ describe("execute — Arbeit im letzten Schritt fertig", () => {
     expect(result.errorCode).toBe("max_iterations");
   });
 
+  // Upstream (v2026.1214) haelt nach einem gescheiterten Legacy-Lauf alle
+  // weiteren Weckrufe fest (`execution_recovery`), es sei denn, der Lauf endete
+  // an der Schrittgrenze — erkannt nur an `stopReason: max_turns_exhausted`
+  // (legacy-execution-recovery.ts:80). `max_iterations` allein kennt Upstream
+  // nicht; am 19./20.12. standen dadurch CLAA-3939/3933 fest.
+  it("meldet die Schrittgrenze als stopReason max_turns_exhausted", async () => {
+    mockRun([checkout, keepWorking]);
+
+    const result = await execute(makeCtx({ maxIterations: 2 }) as never);
+
+    expect(result.errorCode).toBe("max_iterations");
+    expect(result.resultJson).toEqual(expect.objectContaining({ stopReason: "max_turns_exhausted" }));
+  });
+
   it("bleibt bei max_iterations, wenn nie ein Issue abgeschlossen wurde", async () => {
     mockRun([checkout]);
 
